@@ -1,0 +1,37 @@
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Sensitive Terraform variables
+*.tfvars
+!terraform.tfvars.example
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.env
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Terraform downloaded binaries
+**/terraform.exe
+**/terraform-provider-*.exe
+**/terraform_*.zip
+
+# Terraform generated files
+**/terraform.tfstate
+**/terraform.tfstate.*
+**/*.tfplan
+**/.terraform/
