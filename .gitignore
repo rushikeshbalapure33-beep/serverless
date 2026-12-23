@@ -35,3 +35,15 @@ Thumbs.db
 **/terraform.tfstate.*
 **/*.tfplan
 **/.terraform/
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+crash.log
+crash.*.log
+
+# Keep dependency lock files
+!**/.terraform.lock.hcl

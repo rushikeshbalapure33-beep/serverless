@@ -18,10 +18,11 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   application-ci:
-    name: Python Application CI
+    name: Python CI and Docker Publish
     runs-on: ubuntu-latest
 
     defaults:
@@ -48,4 +49,33 @@ jobs:
         run: python -m compileall -q .
 
       - name: Build Docker Image
-        run: docker build -t gcp-serverless-app:${{ github.sha }} .
+        run: |
+          docker build -t gcp-serverless-app:${{ github.sha }} .
+
+      - name: Authenticate to Google Cloud
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/83009252021/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
+          service_account: github-actions@devops-gcp-project-518315.iam.gserviceaccount.com
+
+      - name: Setup Google Cloud CLI
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: devops-gcp-project-518315
+
+      - name: Configure Docker Authentication
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: gcloud auth configure-docker asia-south1-docker.pkg.dev --quiet
+
+      - name: Push Docker Image to Artifact Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          IMAGE="asia-south1-docker.pkg.dev/devops-gcp-project-518315/cloud-run-images/gcp-serverless-app"
+
+          docker tag gcp-serverless-app:${{ github.sha }} "$IMAGE:${{ github.sha }}"
+          docker tag gcp-serverless-app:${{ github.sha }} "$IMAGE:latest"
+
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
