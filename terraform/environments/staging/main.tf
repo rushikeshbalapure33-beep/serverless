@@ -1,5 +1,5 @@
 resource "google_cloud_run_v2_service" "hello_world_prod" {
-  name     = "hello-world-app-prod"
+  name     = "gcp-serverless-app-staging"
   location = var.region
   project  = var.project_id
 
@@ -17,7 +17,7 @@ resource "google_cloud_run_v2_service" "hello_world_prod" {
     }
 
     containers {
-      image = "asia-south1-docker.pkg.dev/devops-gcp-project-518315/cloud-run-images/hello-world-app:v1"
+      image = "asia-south1-docker.pkg.dev/devops-gcp-project-518315/cloud-run-images/gcp-serverless-app:v1"
 
       ports {
         container_port = 8080

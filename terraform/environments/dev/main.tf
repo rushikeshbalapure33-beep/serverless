@@ -1,5 +1,5 @@
 resource "google_cloud_run_v2_service" "hello_world" {
-  name     = "hello-world-app"
+  name     = "gcp-serverless-app-dev"
   location = var.region
   project  = var.project_id
 
@@ -17,7 +17,7 @@ resource "google_cloud_run_v2_service" "hello_world" {
     }
 
     containers {
-      image = "asia-south1-docker.pkg.dev/devops-gcp-project-518315/cloud-run-images/hello-world-app:v1"
+      image = "asia-south1-docker.pkg.dev/devops-gcp-project-518315/cloud-run-images/gcp-serverless-app:v1"
 
       ports {
         container_port = 8080
@@ -29,6 +29,16 @@ resource "google_cloud_run_v2_service" "hello_world" {
           memory = "512Mi"
         }
       }
+
     }
   }
+}
+
+resource "google_cloud_run_v2_service_iam_member" "dev_public_access" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.hello_world.name
+
+  role   = "roles/run.invoker"
+  member = "allUsers"
 }

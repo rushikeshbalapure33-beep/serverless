@@ -1,5 +1,5 @@
 
-name: Application CI Pipeline
+name: Application CI/CD Pipeline
 
 on:
   push:
@@ -8,23 +8,43 @@ on:
     paths:
       - 'application/**'
       - '.github/workflows/application-ci.yml'
-
   pull_request:
     branches:
       - main
     paths:
       - 'application/**'
       - '.github/workflows/application-ci.yml'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+      image_tag:
+        description: 'Image SHA/tag already in Artifact Registry'
+        required: false
+        type: string
 
 permissions:
   contents: read
   id-token: write
 
-jobs:
-  application-ci:
-    name: Python CI and Docker Publish
-    runs-on: ubuntu-latest
+env:
+  PROJECT_ID: devops-gcp-project-518315
+  REGION: asia-south1
+  REPOSITORY: cloud-run-images
+  IMAGE_NAME: gcp-serverless-app
+  WIF_PROVIDER: projects/83009252021/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
+  DEPLOY_SERVICE_ACCOUNT: github-actions@devops-gcp-project-518315.iam.gserviceaccount.com
 
+jobs:
+  build:
+    name: Test and Build
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: application
@@ -45,53 +65,120 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Python Syntax Check
+      - name: Run Python Syntax Check
         run: python -m compileall -q .
 
       - name: Build Docker Image
-        run: |
-          docker build -t gcp-serverless-app:${{ github.sha }} .
+        run: docker build -t "$IMAGE_NAME:${{ github.sha }}" .
 
       - name: Authenticate to Google Cloud
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: projects/83009252021/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
-          service_account: github-actions@devops-gcp-project-518315.iam.gserviceaccount.com
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SERVICE_ACCOUNT }}
 
       - name: Setup Google Cloud CLI
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: google-github-actions/setup-gcloud@v2
         with:
-          project_id: devops-gcp-project-518315
+          project_id: ${{ env.PROJECT_ID }}
 
-      - name: Configure Docker Authentication
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: gcloud auth configure-docker asia-south1-docker.pkg.dev --quiet
-
-      
-      - name: Push Docker Image to Artifact Registry
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: Push Docker Image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         run: |
-          IMAGE="asia-south1-docker.pkg.dev/devops-gcp-project-518315/cloud-run-images/gcp-serverless-app"
-
-          docker tag gcp-serverless-app:${{ github.sha }} "$IMAGE:${{ github.sha }}"
-          docker tag gcp-serverless-app:${{ github.sha }} "$IMAGE:latest"
-
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME"
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker tag "$IMAGE_NAME:${{ github.sha }}" "$IMAGE:${{ github.sha }}"
           docker push "$IMAGE:${{ github.sha }}"
-          docker push "$IMAGE:latest"
+          docker tag "$IMAGE_NAME:${{ github.sha }}" "$IMAGE:${{ github.ref_name }}"
+          docker push "$IMAGE:${{ github.ref_name }}"
 
-      - name: Deploy to Cloud Run
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  deploy-dev:
+    name: Deploy to Development
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Setup Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+
+      - name: Deploy
         run: |
-          gcloud run deploy gcp-serverless-app \
-            --image=asia-south1-docker.pkg.dev/devops-gcp-project-518315/cloud-run-images/gcp-serverless-app:${{ github.sha }} \
-            --region=asia-south1 \
-            --platform=managed \
-            --allow-unauthenticated \
-            --min=0 \
-            --max=3 \
-            --port=8080 \
-            --memory=256Mi \
-            --cpu=1 \
-            --project=devops-gcp-project-518315
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:${{ github.sha }}"
+          gcloud run deploy "$IMAGE_NAME-dev" \
+            --image="$IMAGE" --region="$REGION" --platform=managed \
+            --allow-unauthenticated --min=0 --max=3 --port=8080 \
+            --memory=256Mi --cpu=1 --project="$PROJECT_ID"
+
+  deploy-staging:
+    name: Deploy to Staging
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Setup Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+
+      - name: Deploy
+        run: |
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:${{ github.sha }}"
+          gcloud run deploy "$IMAGE_NAME-staging" \
+            --image="$IMAGE" --region="$REGION" --platform=managed \
+            --allow-unauthenticated --min=0 --max=3 --port=8080 \
+            --memory=256Mi --cpu=1 --project="$PROJECT_ID"
+
+  deploy-dispatch:
+    name: Deploy Selected Environment
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Setup Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+
+      - name: Deploy
+        run: |
+          TAG="${{ inputs.image_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="${{ github.sha }}"
+          fi
+          if [ "${{ inputs.environment }}" = "dev" ]; then
+            SERVICE="$IMAGE_NAME-dev"
+          elif [ "${{ inputs.environment }}" = "staging" ]; then
+            SERVICE="$IMAGE_NAME-staging"
+          else
+            SERVICE="$IMAGE_NAME-prod"
+          fi
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/$IMAGE_NAME:$TAG"
+          gcloud run deploy "$SERVICE" \
+            --image="$IMAGE" --region="$REGION" --platform=managed \
+            --allow-unauthenticated --min=0 --max=3 --port=8080 \
+            --memory=256Mi --cpu=1 --project="$PROJECT_ID"
